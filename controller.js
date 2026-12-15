@@ -267,7 +267,7 @@
     var data = event.data || {}
     if (typeof data.type !== 'string' || !data.type.startsWith('preview-')) return
     var reply = function (error) {
-      event.source.postMessage(
+      ;/** @type {Window} */ (event.source).postMessage(
         { type: data.type + '-ack', id: data.id, error: error || undefined },
         event.origin
       )

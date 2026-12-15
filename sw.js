@@ -7,12 +7,16 @@
  * サブドメイン（ワイルドカードDNS+証明書）が必要。 */
 importScripts('./mime.js')
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting())
+// checkJs用にServiceWorkerGlobalScopeとして扱う
+const swSelf =
+  /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self))
+
+swSelf.addEventListener('install', (event) => {
+  event.waitUntil(swSelf.skipWaiting())
 })
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim())
+swSelf.addEventListener('activate', (event) => {
+  event.waitUntil(swSelf.clients.claim())
 })
 
 // Safari（WebKit）はCOEP credentialless未対応で、IDE側は
@@ -26,8 +30,8 @@ self.addEventListener('activate', (event) => {
 // WebKitではその分、CORP/CORSの無いクロスオリジン資源は
 // プレビュー内でもブロックされる（同一オリジン版と同じ制約）。
 const IS_WEBKIT =
-  /AppleWebKit/.test(self.navigator.userAgent) &&
-  !/Chrome|Chromium|Edg\//.test(self.navigator.userAgent)
+  /AppleWebKit/.test(swSelf.navigator.userAgent) &&
+  !/Chrome|Chromium|Edg\//.test(swSelf.navigator.userAgent)
 const COEP_VALUE = IS_WEBKIT ? 'require-corp' : 'credentialless'
 
 function previewHeaders(contentType, request) {
@@ -87,7 +91,7 @@ async function servePreview(request, id, relPath) {
     return errorPage(405, 'Method Not Allowed', 'プレビュー配信はGET/HEADのみ対応です。', request)
   }
   const cache = await caches.open('browser-ide-preview-' + id)
-  const base = new URL('preview/' + id + '/', self.registration.scope)
+  const base = new URL('preview/' + id + '/', swSelf.registration.scope)
   let path = relPath
   let cached = path === '' ? undefined : await cache.match(new URL(path, base).href)
   if (!cached) {
@@ -118,6 +122,7 @@ async function servePreview(request, id, relPath) {
     )
   }
   const contentType = cached.headers.get('Content-Type') || PreviewMime.of(path)
+  /** @type {ArrayBuffer | Uint8Array<ArrayBuffer>} */
   let body = await cached.arrayBuffer()
   if (contentType.startsWith('text/html')) {
     const html = new TextDecoder().decode(body)
@@ -155,10 +160,10 @@ async function servePreview(request, id, relPath) {
   return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
 }
 
-self.addEventListener('fetch', (event) => {
+swSelf.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
-  if (url.origin !== self.location.origin) return
-  const scopePath = new URL(self.registration.scope).pathname
+  if (url.origin !== swSelf.location.origin) return
+  const scopePath = new URL(swSelf.registration.scope).pathname
   if (!url.pathname.startsWith(scopePath + 'preview/')) {
     // コントローラページ等はSWでは横取りしない。埋め込みに必要な
     // COEP: require-corp / CORP: cross-origin は前段のCloudflare

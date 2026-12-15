@@ -77,10 +77,14 @@ export default {
     let response
     if (originBase) {
       const originUrl = originBase + url.pathname + url.search
-      response = await fetch(new Request(originUrl, request), {
-        redirect: 'manual',
-        cf: { cacheEverything: false, cacheTtl: 0 }
-      })
+      response = await fetch(
+        new Request(originUrl, request),
+        // cfはCloudflare Workers固有オプション
+        /** @type {RequestInit} */ ({
+          redirect: 'manual',
+          cf: { cacheEverything: false, cacheTtl: 0 }
+        })
+      )
       const location = response.headers.get('Location')
       if (location && location.startsWith(originBase)) {
         const headers = new Headers(response.headers)
@@ -94,9 +98,12 @@ export default {
     } else {
       // エッジキャッシュに古いindex.html/sw.jsを残さない。
       // 条件付きリクエスト（If-None-Match等）とRangeはそのまま透過する
-      response = await fetch(request, {
-        cf: { cacheEverything: false, cacheTtl: 0 }
-      })
+      response = await fetch(
+        request,
+        /** @type {RequestInit} */ ({
+          cf: { cacheEverything: false, cacheTtl: 0 }
+        })
+      )
     }
     return withHeaders(response, url)
   }
