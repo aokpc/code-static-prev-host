@@ -320,8 +320,10 @@
   })
 
   // 親（IDE）へ準備完了を通知。allowlistのうち該当するオリジンだけに届く。
-  // 初回はSW未登録でCOEPヘッダが付かずIDEの隠しiframeで読み込めないため、
-  // ユーザーがこのページを一度直接開いてSWを登録する必要がある。
+  // コントローラ文書のCOEP/CORPは前段のCloudflare Workerが実ヘッダで
+  // 付けるため、SW未登録の初回でもIDEの隠しiframeで読み込める
+  // （Safari含む。Worker未デプロイの環境ではChromium/Firefoxの
+  // credentialless属性頼みになり、Safariでは読み込めない）。
   var targets = []
   if (window.parent !== window) targets.push(window.parent)
   if (window.opener) targets.push(window.opener)

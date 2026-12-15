@@ -1,0 +1,22 @@
+# preview-host-headers（プレビューホスト前段のヘッダ付加Worker）
+# デプロイ手順は README.md を参照。
+name = "preview-host-headers"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = false
+
+# 既定形態: Workerルートで swprev.staticode.f5.si の前段に置く。
+# DNSのCNAME（swprev -> aokpc.github.io）をプロキシ有効（橙雲）に
+# しないとルートは発火しない（DNS-onlyではCloudflareを通らない）。
+# fetch(request) はオリジン（GitHub Pages）へHostそのままで渡る。
+routes = [
+  { pattern = "swprev.staticode.f5.si/*", zone_name = "staticode.f5.si" }
+]
+
+[vars]
+# 空 = ルート形態（オリジンはDNSレコードの指すGitHub Pages）。
+# 代替形態（Workerカスタムドメイン + プロジェクトPages中継）に
+# 切り替える場合は、READMEの手順に従いCNAME削除等を行った上で
+# ORIGIN_BASE = "https://aokpc.github.io/code-static-prev-host"
+# とし、routes を custom_domain 形式に差し替える。
+ORIGIN_BASE = ""

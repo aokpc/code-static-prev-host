@@ -1,29 +1,98 @@
 # preview-host（別オリジンプレビュー配信ホスト）
 
 browser-ide の「フォルダをプレビュー配信」を、IDEとは別オリジンで実行するための
-最小構成。Service Worker + コントローラページだけの静的サイトで、
-GitHub Pages（カスタムドメイン）にそのまま置ける。
+最小構成。Service Worker + コントローラページの静的サイト（GitHub Pages配信）に、
+前段のCloudflare Worker（`worker.js`）でCOEP/CORPヘッダを付ける。
+
+## 目的: Safariでプレビューホストを使えるようにする
+
+IDE（`https://staticode.f5.si/`）はcross-origin isolation下で動き、
+WebKit（Safari）ではCOEPが `require-corp` になる。この場合、別オリジンの
+iframe（隠しコントローラ、プレビュー表示）は、埋め込まれる文書自身が
+
+- `Cross-Origin-Embedder-Policy: require-corp`
+- `Cross-Origin-Resource-Policy: cross-origin`（またはsame-site）
+
+を返さないとブロックされる。Chromium/Firefoxは `credentialless` 属性で
+回避できるが、Safariはcredentialless未対応のため、ヘッダの無い現行構成では
+Safariでプレビューホストが使用不可だった。GitHub Pagesはカスタムヘッダを
+設定できないため、前段のCloudflare Workerが実ヘッダを付ける。
+将来CircuitJS1等の別オリジンiframe埋め込みサイトを作る場合も、
+同じ構成（前段WorkerでCOEP/CORP付加）を流用できる。
 
 ## なぜ別オリジンか
 
 同一オリジン版（IDE本体のSWが `./preview/<id>/` を配信）では、配信コンテンツの
 JSがIDEと同一オリジンで動くため、ワークスペース（IndexedDB）やIDEのDOMへ
-アクセスできてしまう。別ドメイン（例 `sw-preview.f5.si`）に置けばブラウザの
-同一オリジンポリシーで隔離される。
+アクセスできてしまう。別ドメイン（`swprev.staticode.f5.si`）に置けば
+ブラウザの同一オリジンポリシーで隔離される。
 
 注意: `aokpc.github.io` 配下の別リポジトリは同一オリジンなので隔離にならない。
 カスタムドメイン（サブドメインでよい）が必要。
 
+## 構成
+
+```
+ブラウザ
+  └─ swprev.staticode.f5.si（Cloudflareゾーン staticode.f5.si）
+       DNS: CNAME swprev -> aokpc.github.io（プロキシ有効・橙雲）
+       Workerルート swprev.staticode.f5.si/* → worker.js（ヘッダ付加）
+         └─ fetch(request) → オリジン GitHub Pages
+              （Hostはswprev.staticode.f5.siのまま。Pagesはカスタム
+                ドメインとして認識する。Workerへは再入しない）
+```
+
+- 静的サイト本体（`index.html` / `controller.js` / `sw.js` / `mime.js` /
+  `config.js` / `CNAME`）は従来どおりGitHub Pagesが配信する
+- `worker.js` / `wrangler.toml` も同じリポジトリ直下に置く
+  （Pagesからも公開されるが秘密情報は含まない）
+- プレビューコンテンツ本体（`/preview/<セッションID>/...`）はSWが
+  Cache Storageから配信し、Workerを通らない。SWが付けるヘッダは
+  UAで切り替える: WebKit系は `COEP: require-corp`、それ以外は
+  `COEP: credentialless`（どちらも `CORP: cross-origin`）。
+  WebKitではプレビュー内のCORP/CORS無しクロスオリジン資源が
+  ブロックされる（同一オリジン版と同じ制約）
+
+### Workerが付けるヘッダ
+
+| ヘッダ | 値 | 対象 |
+|---|---|---|
+| `Cross-Origin-Resource-Policy` | `cross-origin` | 全応答 |
+| `Cross-Origin-Embedder-Policy` | `require-corp` | 全応答（文書以外では無視される） |
+| `Cache-Control` | `no-cache` | `/`、`*.html`、`*.js`（古いindex/swの残留防止。再検証はETagで304） |
+
+- COOPは付けない（openerが切れ、新規タブ取り込みの通知・referrer前提の
+  流れを壊し得る。iframe埋め込み判定にも不要）
+- コントローラ文書は同一オリジンのスクリプトしか読まないため、
+  COEP: require-corpで塞がれない。SW登録・postMessage同期にも影響しない
+- SW未登録時に `/preview/...` へ来た場合のPages 404文書にもヘッダが付くため、
+  埋め込み判定でブロックされず404が表示される
+- 条件付きリクエストとRangeは透過する。エッジキャッシュは使わない
+  （`cacheEverything: false`）
+
+### 方式選定（Transform Rules等との比較）
+
+- **Workerルート（採用）**: ヘッダ付加をgit管理でき（apt-proxyと同じ運用）、
+  パス別のCache-Controlや将来のLocation書き換え等のロジックも持てる。
+  リクエスト数はWorkers無料枠（1日10万程度）を消費するが、対象は
+  コントローラと静的ファイルのみで少量
+- Transform Rules（Response Header）: コード不要だが設定がダッシュボード
+  のみに残りgit管理できない。パス条件は付けられるが、キャッシュ制御や
+  将来の埋め込みサイトへの流用（コード共有）がしにくい。
+  どちらもプロキシ有効化が前提なのは同じ
+- Cloudflare Pagesへ移行 + `_headers`: ヘッダは付けられるが配信基盤の
+  移行そのものが作業になる。将来の選択肢として残す
+
 ## 仕組み
 
-1. IDEが設定 `browser-ide.preview.hostUrl`（例 `https://sw-preview.f5.si/`）を
-   読んで、このホストの `index.html` を credentialless な隠しiframeで読み込む
-   （IDEのCOEP下で別オリジンを埋め込むための属性。ストレージは
-   分離パーティションに入る）
+1. IDEが設定 `browser-ide.preview.hostUrl`（既定 `https://swprev.staticode.f5.si/`）
+   を読んで、このホストの `index.html` を隠しiframeで読み込む
+   （Chromium/Firefoxはcredentialless属性付き。SafariはWorkerの実ヘッダで
+   require-corp下でも読み込める）
 2. コントローラ（controller.js）がSW（sw.js）を登録し、準備完了をIDEへ通知
 3. IDEがフォルダのファイル群をpostMessageで送り、コントローラが
    Cache Storage（`browser-ide-preview-<セッションID>`）へ格納
-4. プレビューURL `https://sw-preview.f5.si/preview/<セッションID>/` を
+4. プレビューURL `https://swprev.staticode.f5.si/preview/<セッションID>/` を
    SWがCache Storageから配信（index.html既定、MIME正確、404、Range対応）
 5. ライブリロード: IDEが変更ファイルを送ってキャッシュを更新し、
    BroadcastChannelでプレビューページ（SWがHTMLに注入するスクリプト）へ
@@ -32,22 +101,116 @@ JSがIDEと同一オリジンで動くため、ワークスペース（IndexedDB
    見えないため、IDEがファイル群をURLフラグメントでコントローラへ渡し、
    通常パーティションへ取り込んでからプレビューへ遷移する（合計700KBまで）
 
-## デプロイ手順（GitHub Pages + カスタムドメイン）
+## デプロイ手順
 
-1. 別リポジトリ（aokpc/code-static-prev-host）の直下に、この `preview-host/` の
-   中身を置く（`index.html` / `controller.js` / `sw.js` / `mime.js` /
-   `config.js` / `CNAME`）。CNAMEには `sw-preview.f5.si` が入っている
-2. `config.js` の `allowedParents` を自分のIDEオリジンに合わせる
-   （既定: `https://aokpc.github.io` とローカル開発用localhost。
-   第三者がこのドメイン上に任意コンテンツをホストできないようにするため必須）
-3. DNSにサブドメインのCNAMEレコードを追加する
-   （例: `sw-preview.f5.si` → `aokpc.github.io`）
-4. リポジトリの Settings → Pages で Source をブランチ（main / root）にし、
-   Custom domain が `sw-preview.f5.si` になっていることを確認して
-   Enforce HTTPS を有効化（証明書発行に時間がかかる場合がある）
-5. IDE側の設定 `browser-ide.preview.hostUrl` の既定値は
-   `https://sw-preview.f5.si/`。空にすると同一オリジン版を使う。
-   接続できない場合はIDEが同一オリジン版へのフォールバックを確認する
+アカウント側の操作は運用者が行う。順序が重要（Workerを先に置き、
+最後にプロキシを有効化する。逆だとヘッダ無しのままCloudflare経由になる
+時間が生じるだけで致命的ではないが、確認がしにくい）。
+
+### 1. Workerをデプロイ（apt-proxyと同じGit連携）
+
+Cloudflareダッシュボード → Workers & Pages → 作成 → Workerを
+GitHubリポジトリ `aokpc/code-static-prev-host` と連携する:
+
+- 本番ブランチ: `main`
+- ルートディレクトリ: `/`
+- ビルドコマンド: 空
+- デプロイコマンド: `npx wrangler deploy`
+
+`wrangler.toml` のルート定義（`swprev.staticode.f5.si/*`）でデプロイされる。
+DNSがまだDNS-onlyの間はルートは発火せず、現行配信に影響しない。
+wranglerを直接使う場合も同じで、`npx wrangler login && npx wrangler deploy`。
+
+### 2. SSL/TLSモードをFullにする
+
+Cloudflareダッシュボード → `staticode.f5.si` ゾーン → SSL/TLS →
+暗号化モードを **Full** にする（Full (strict) にしない。理由は後述の
+証明書更新の注意）。このゾーンでプロキシ有効なのはswprevのみのため、
+IDE（DNS-only）とapt-proxy（Workerカスタムドメイン）には影響しない。
+
+### 3. DNSレコードをプロキシ有効（橙雲）にする
+
+`staticode.f5.si` ゾーン → DNS → `swprev` のCNAME
+（`aokpc.github.io` 向き）のプロキシ状態を **プロキシ済み（橙雲）** にする。
+DNS-only（灰雲）のままではトラフィックがCloudflareを通らず、
+WorkerルートもTransform Rulesも発火しない。
+
+切り戻しは灰雲に戻すだけ（Workerルートは無効化され、従来配信に戻る。
+ただしSafariでは再び使えなくなる）。
+
+### 証明書更新の注意（GitHub Pagesカスタムドメイン）
+
+プロキシ有効化で公開DNSがCloudflareのIPを返すようになると、GitHub側の
+ドメイン確認（DNSチェック）が失敗し、Pagesのカスタムドメイン証明書
+（Let's Encrypt、約90日）の自動更新が止まる場合がある。Enforce HTTPSが
+無効化されることもある。対策:
+
+- ブラウザ向け証明書はCloudflareが発行・更新するため、利用者側のHTTPSは
+  継続する。問題になるのはCloudflare→Pages間のオリジン証明書だけ
+- SSL/TLSモード **Full** はオリジン証明書を検証しない（期限切れでも
+  暗号化して接続する）ため、更新が止まっても配信は継続する。
+  Full (strict) だと期限切れ時点で526エラーになる
+- 定期的にGitHubリポジトリの Settings → Pages で証明書状態を確認する。
+  更新が止まって気になる場合は、代替形態（後述）への移行を検討する
+
+### 代替形態: Workerカスタムドメイン + プロジェクトPages中継
+
+GitHub Pagesのカスタムドメイン自体をやめ、swprevをWorkerカスタム
+ドメイン（CloudflareがDNSと証明書を管理）にして、オリジンを
+プロジェクトPagesのパスへ中継する形態。証明書更新問題が消える代わりに
+切り替え作業と短時間の停止がある:
+
+1. このリポジトリの `CNAME` を削除してpushし、Pagesのカスタムドメインを
+   解除する（`https://aokpc.github.io/code-static-prev-host/` で
+   配信されるようになる。CNAMEがある間はこのURLがカスタムドメインへ
+   リダイレクトされ中継が循環する）
+2. `wrangler.toml` の `ORIGIN_BASE` を
+   `https://aokpc.github.io/code-static-prev-host` にし、routesを
+   `{ pattern = "swprev.staticode.f5.si", custom_domain = true }` に変える
+   （worker.jsがパス中継とLocation書き戻しを行う）
+3. Cloudflare DNSの既存 `swprev` CNAMEレコードを削除してから
+   Workerを再デプロイする（カスタムドメインは既存レコードと競合する）
+
+## 動作確認
+
+デプロイ + プロキシ有効化後:
+
+```sh
+curl -sI https://swprev.staticode.f5.si/index.html
+# cross-origin-embedder-policy: require-corp
+# cross-origin-resource-policy: cross-origin
+# cache-control: no-cache
+# が付いていること（cf-cache-status等のCloudflareヘッダも付く）
+
+curl -sI https://swprev.staticode.f5.si/sw.js
+# 上記に加え content-type: application/javascript であること
+
+curl -sI https://swprev.staticode.f5.si/preview/no-such-session/
+# 404でもCOEP/CORPが付いていること
+```
+
+Safari実機確認（macOS Safari / iOS Safari）:
+
+1. IDE（https://staticode.f5.si/）を開き、フォルダをプレビュー配信する。
+   同一オリジン版へのフォールバック確認が出ず、別オリジン版で開始すること
+2. プレビュータブに配信コンテンツが表示されること（真っ白・ブロック表示に
+   ならないこと）
+3. ファイルを保存するとライブリロードで反映されること
+4. 「新規タブで開く」でプレビューが表示されること
+5. 外部CDN資源（CORP/CORS無し）を使うページでは、その資源だけが
+   ブロックされる場合がある（require-corpの制約。Chromiumでは表示される）
+
+Chromium/Firefox回帰: 従来どおり別オリジン版で配信・表示・
+ライブリロード・新規タブ表示ができること。
+
+## 静的サイト側の設定
+
+- `config.js` の `allowedParents` を自分のIDEオリジンに合わせる
+  （既定: `https://staticode.f5.si` とローカル開発用localhost。
+  第三者がこのドメイン上に任意コンテンツをホストできないようにするため必須）
+- IDE側の設定 `browser-ide.preview.hostUrl` の既定値は
+  `https://swprev.staticode.f5.si/`。空にすると同一オリジン版を使う。
+  接続できない場合はIDEが同一オリジン版へのフォールバックを確認する
 
 ## 隔離できること / できないこと
 

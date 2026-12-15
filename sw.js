@@ -15,12 +15,26 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())
 })
 
+// Safari（WebKit）はCOEP credentialless未対応で、IDE側は
+// require-corpになる。親がrequire-corpの場合、埋め込まれる文書も
+// COEP: require-corp + CORPを返さないとブロックされるため、
+// WebKit系UAではrequire-corpにする（iOSのChrome/Firefoxも
+// エンジンはWebKitのため同じ扱い。判定はIDE本体の
+// coi-serviceworker.jsと揃える）。
+// Chromium/Firefoxはcredentiallessを維持し、プレビューコンテンツが
+// CORP無しのクロスオリジン資源（CDN画像等）を読めるようにする。
+// WebKitではその分、CORP/CORSの無いクロスオリジン資源は
+// プレビュー内でもブロックされる（同一オリジン版と同じ制約）。
+const IS_WEBKIT =
+  /AppleWebKit/.test(self.navigator.userAgent) &&
+  !/Chrome|Chromium|Edg\//.test(self.navigator.userAgent)
+const COEP_VALUE = IS_WEBKIT ? 'require-corp' : 'credentialless'
+
 function previewHeaders(contentType, request) {
   const headers = {
     'Content-Type': contentType,
     'Cache-Control': 'no-store',
-    // IDE（COEP: credentialless）へクロスオリジンiframeとして埋め込めるようにする
-    'Cross-Origin-Embedder-Policy': 'credentialless',
+    'Cross-Origin-Embedder-Policy': COEP_VALUE,
     'Cross-Origin-Resource-Policy': 'cross-origin',
     'X-Content-Type-Options': 'nosniff'
   }
@@ -146,10 +160,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
   const scopePath = new URL(self.registration.scope).pathname
   if (!url.pathname.startsWith(scopePath + 'preview/')) {
-    // コントローラページ自体にはCOEP/COOPを付けない。
-    // IDEへはcredentialless iframeで埋め込まれ（ヘッダ不要）、
-    // 新規タブ用インポートではIDE側インポートページを通常iframeで
-    // 埋め込むため、COEPがあるとブロックされてしまう。
+    // コントローラページ等はSWでは横取りしない。埋め込みに必要な
+    // COEP: require-corp / CORP: cross-origin は前段のCloudflare
+    // Worker（worker.js）が実ヘッダで付ける。Safariは
+    // credentialless属性が使えないため、この実ヘッダが無いと
+    // IDEの隠しiframeからコントローラを読めない。
     return
   }
   const rest = url.pathname.slice(scopePath.length + 'preview/'.length)
