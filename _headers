@@ -1,0 +1,17 @@
+# Cloudflare Pages用ヘッダ定義（pages.dev移行準備）。
+# GitHub Pagesでは無視されるため、現行配信（前段Workerが同じヘッダを付加）
+# には影響しない。Pagesでは静的ファイル応答にこの定義が適用され、
+# 前段Worker（worker.js）のヘッダ付加を代替する。
+# プレビューSWが合成する /preview/<id>/... 応答は対象外だが、
+# sw.js自身がCOEP/CORPを付けるため問題ない。
+# 書式: URLパターンの行の次に、インデントしたヘッダ行を書く
+# （Cloudflare Pages _headers仕様）。
+/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+/*.html
+  Cache-Control: no-cache
+
+/*.js
+  Cache-Control: no-cache

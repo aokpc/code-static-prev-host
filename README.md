@@ -43,7 +43,8 @@ JSがIDEと同一オリジンで動くため、ワークスペース（IndexedDB
 ```
 
 - 静的サイト本体（`index.html` / `controller.js` / `sw.js` / `mime.js` /
-  `config.js` / `CNAME`）は従来どおりGitHub Pagesが配信する
+  `config.js` / `CNAME`）は従来どおりGitHub Pagesが配信する。
+  `_headers` はCloudflare Pages配信時のみ有効（GitHub Pagesでは無視）
 - `worker.js` / `wrangler.toml` も同じリポジトリ直下に置く
   （Pagesからも公開されるが秘密情報は含まない）
 - プレビューコンテンツ本体（`/preview/<セッションID>/...`）はSWが
@@ -81,7 +82,10 @@ JSがIDEと同一オリジンで動くため、ワークスペース（IndexedDB
   将来の埋め込みサイトへの流用（コード共有）がしにくい。
   どちらもプロキシ有効化が前提なのは同じ
 - Cloudflare Pagesへ移行 + `_headers`: ヘッダは付けられるが配信基盤の
-  移行そのものが作業になる。将来の選択肢として残す
+  移行そのものが作業になる。pages.dev移行準備として `_headers` は
+  追加済みで、Pages化手順は後述「Cloudflare Pages（pages.dev）への
+  移行手順」に置く。GitHub Pagesでは `_headers` は無視されるため、
+  現行配信（前段Worker方式）には影響しない
 
 ## 仕組み
 
@@ -171,6 +175,91 @@ GitHub Pagesのカスタムドメイン自体をやめ、swprevをWorkerカス�
 3. Cloudflare DNSの既存 `swprev` CNAMEレコードを削除してから
    Workerを再デプロイする（カスタムドメインは既存レコードと競合する）
 
+## Cloudflare Pages（pages.dev）への移行手順
+
+教育機関フィルタリング対策として、プレビューを
+`<preview-project>.pages.dev`（IDE本体とは別のCloudflare Pages
+プロジェクト＝別オリジン）で配信する形態。コード側の準備
+（`_headers`、旧版用オリジンの許可）は済んでおり、残りは
+アカウント側のプロジェクト作成と、IDE本体のpages.devオリジン確定後の
+許可追加である。現行のGitHub Pages + 前段Worker配信と併存でき、
+IDE既定値（`browser-ide.preview.hostUrl`）の切り替えは実機確認後に
+別途行う（それまでは設定上書きでのみpages.dev版を使う）。
+
+### 1. Pagesプロジェクトを作成（Connect to Git）
+
+Cloudflareダッシュボード → Workers & Pages → 作成 → Pages →
+Connect to Git で `aokpc/code-static-prev-host` を接続する:
+
+- 本番ブランチ: `main`
+- ルートディレクトリ: `/`
+- ビルドコマンド: 空（ビルドなし。静的ファイルのみ）
+- ビルド出力ディレクトリ: `/`（リポジトリルート）
+
+プロジェクト名は全アカウントで一意で、URL
+`https://<preview-project>.pages.dev/` は作成時に確定する。
+`worker.js` / `wrangler.toml` も出力ルートに含まれるためPagesから
+公開されるが、秘密情報は含まない（GitHub Pages配信時と同じ）。
+
+### 2. ヘッダは `_headers` で代替する
+
+Pagesでは前段Workerを通らないため、リポジトリ直下の `_headers` が
+静的ファイル応答に同じヘッダを付ける:
+
+```
+/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+/*.html
+  Cache-Control: no-cache
+
+/*.js
+  Cache-Control: no-cache
+```
+
+- コントローラ文書（index.html）とsw.js自体の応答にCOEP/CORPが
+  付くことが必須条件で、`_headers` はそれを満たす
+- プレビューSWが合成する `/preview/<id>/...` 応答は `_headers` の
+  対象外だが、sw.js自身がCOEP/CORPを付けるため問題ない
+- COOPは付けない（前段Worker方式と同じ理由）
+- GitHub Pagesでは `_headers` は無視されるため、併存中も現行配信に
+  影響しない
+
+### 3. allowedParentsへIDEのpages.devオリジンを追加
+
+`config.js` の `allowedParents` に、IDE本体のPagesプロジェクト名
+確定後 `https://<ide-project>.pages.dev` を追加する
+（追加箇所はconfig.jsのコメントにも明記）。
+旧版（GitHub Pages凍結版）用の `https://aokpc.github.io` は
+追加済み。併存期間中は `https://staticode.f5.si` とlocalhostも
+残し、staticode.f5.siはゾーン廃止時に外す。
+
+### 4. CNAMEは併存中残置する
+
+`CNAME`（swprev.staticode.f5.si）はGitHub Pages併存中は残置する
+（Pagesでは無視される）。完全移行後、旧URLを止める段階で
+CNAME削除・Pagesカスタムドメイン解除・前段Worker
+（preview-host-headers）と橙雲DNSの撤去を行う。
+
+### 5. 動作確認（pages.dev版）
+
+```sh
+curl -sI https://<preview-project>.pages.dev/index.html
+# cross-origin-embedder-policy: require-corp
+# cross-origin-resource-policy: cross-origin
+# cache-control: no-cache
+# が付いていること
+
+curl -sI https://<preview-project>.pages.dev/sw.js
+# 上記に加え content-type がJavaScriptであること
+```
+
+その後、IDEの設定 `browser-ide.preview.hostUrl` を
+`https://<preview-project>.pages.dev/` に上書きして、後述の
+Safari実機確認・Chromium/Firefox回帰をpages.dev版でも行う。
+既定値の切り替えはその確認後。
+
 ## 動作確認
 
 デプロイ + プロキシ有効化後:
@@ -206,7 +295,9 @@ Chromium/Firefox回帰: 従来どおり別オリジン版で配信・表示・
 ## 静的サイト側の設定
 
 - `config.js` の `allowedParents` を自分のIDEオリジンに合わせる
-  （既定: `https://staticode.f5.si` とローカル開発用localhost。
+  （既定: `https://staticode.f5.si`、旧版用の
+  `https://aokpc.github.io`、ローカル開発用localhost。IDE本体の
+  pages.devオリジンはプロジェクト名確定後に追加する。
   第三者がこのドメイン上に任意コンテンツをホストできないようにするため必須）
 - IDE側の設定 `browser-ide.preview.hostUrl` の既定値は
   `https://swprev.staticode.f5.si/`。空にすると同一オリジン版を使う。

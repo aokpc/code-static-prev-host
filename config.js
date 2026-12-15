@@ -6,6 +6,13 @@
  * このドメイン上に任意コンテンツをホストできないようにするため）。
  * IDEをカスタムドメインで配信する場合はそのオリジンも追加する。
  *
+ * pages.dev移行: IDE本体のCloudflare Pagesプロジェクト名が確定したら、
+ * そのオリジン `https://<ide-project>.pages.dev` を下のallowedParentsに
+ * 追加する（ここが追加箇所。プロジェクト名未確定の間は追加しない）。
+ * 併存期間中はstaticode.f5.siとlocalhostは残し、staticode.f5.siは
+ * ゾーン廃止時に外す。https://aokpc.github.io は旧版（GitHub Pages
+ * 凍結版）からも使えるよう残す。
+ *
  * localhost:5173 / 127.0.0.1:5173 はローカル開発（vite dev）用に残す。
  * ポートまで含めた完全一致のため、同一ポートで動く別アプリが
  * ユーザーのブラウザからこのホストへ同期指示を送れる点は残るが、
@@ -14,6 +21,7 @@
 var PreviewHostConfig = {
   allowedParents: [
     'https://staticode.f5.si',
+    'https://aokpc.github.io',
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ]
