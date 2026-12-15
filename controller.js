@@ -262,6 +262,8 @@
 
   window.addEventListener('message', async function (event) {
     if (!PreviewHostConfig.allowedParents.includes(event.origin)) return
+    // 同期指示は親（IDEに埋め込まれたコントローラiframe）からのみ受ける
+    if (event.source !== window.parent) return
     var data = event.data || {}
     if (typeof data.type !== 'string' || !data.type.startsWith('preview-')) return
     var reply = function (error) {
@@ -274,6 +276,16 @@
       if (!isValidSessionId(data.id)) throw new Error('セッションIDが不正です')
       if (data.type === 'preview-sync') {
         if (!Array.isArray(data.files)) throw new Error('ファイル一覧が不正です')
+        // IDE側上限（2000ファイル / 64MB）と揃えてキャッシュ溢れを防ぐ
+        if (data.files.length > 2000) throw new Error('ファイル数が上限を超えています')
+        var totalBytes = 0
+        for (var j = 0; j < data.files.length; j++) {
+          var d = data.files[j] && data.files[j].data
+          totalBytes += d && typeof d.byteLength === 'number' ? d.byteLength : 0
+          if (totalBytes > 64 * 1024 * 1024) {
+            throw new Error('合計サイズが上限（64MB）を超えています')
+          }
+        }
         // セッションのキャッシュを作り直して全ファイルを格納
         await caches.delete(cacheName(data.id))
         var cache = await caches.open(cacheName(data.id))
@@ -285,6 +297,13 @@
       } else if (data.type === 'preview-update') {
         var updateCache = await caches.open(cacheName(data.id))
         var rel = normalizePath(data.path)
+        if (
+          data.data != null &&
+          typeof data.data.byteLength === 'number' &&
+          data.data.byteLength > 64 * 1024 * 1024
+        ) {
+          throw new Error('ファイルサイズが上限（64MB）を超えています')
+        }
         if (rel != null && rel !== '') {
           if (data.data == null) await updateCache.delete(fileUrl(data.id, rel))
           else await putFile(updateCache, data.id, rel, data.data)
