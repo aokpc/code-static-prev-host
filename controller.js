@@ -260,7 +260,16 @@
   var channel =
     'BroadcastChannel' in window ? new BroadcastChannel('browser-ide-preview') : null
 
-  window.addEventListener('message', async function (event) {
+  var messageQueue = Promise.resolve()
+  window.addEventListener('message', function (event) {
+    // sync/update/stopを直列処理する（並行だとupdate後にsyncが
+    // キャッシュを作り直して更新が消える等、順序が崩れる）
+    messageQueue = messageQueue.then(function () {
+      return handleMessage(event)
+    })
+  })
+
+  async function handleMessage(event) {
     if (!PreviewHostConfig.allowedParents.includes(event.origin)) return
     // 同期指示は親（IDEに埋め込まれたコントローラiframe）からのみ受ける
     if (event.source !== window.parent) return
@@ -268,7 +277,12 @@
     if (typeof data.type !== 'string' || !data.type.startsWith('preview-')) return
     var reply = function (error) {
       ;/** @type {Window} */ (event.source).postMessage(
-        { type: data.type + '-ack', id: data.id, error: error || undefined },
+        {
+          type: data.type + '-ack',
+          id: data.id,
+          seq: typeof data.seq === 'number' ? data.seq : undefined,
+          error: error || undefined
+        },
         event.origin
       )
     }
@@ -317,7 +331,7 @@
     } catch (e) {
       reply(String(e && e.message ? e.message : e))
     }
-  })
+  }
 
   // 親（IDE）へ準備完了を通知。allowlistのうち該当するオリジンだけに届く。
   // コントローラ文書のCOEP/CORPは前段のCloudflare Workerが実ヘッダで
