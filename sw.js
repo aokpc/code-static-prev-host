@@ -32,11 +32,24 @@ function previewHeaders(contentType, request) {
   return headers
 }
 
+// エラーページへ埋め込む文字列（リクエストパス等）のHTMLエスケープ。
+// 未エスケープだと /preview/<id>/<script>... のようなパスで
+// このオリジン上の反射XSSになる
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function errorPage(status, title, detail, request) {
   const body =
     '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">' +
-    '<title>' + status + ' ' + title + '</title></head><body>' +
-    '<h1>' + status + ' ' + title + '</h1><p>' + detail + '</p></body></html>'
+    '<title>' + status + ' ' + escapeHtml(title) + '</title></head><body>' +
+    '<h1>' + status + ' ' + escapeHtml(title) + '</h1><p>' +
+    escapeHtml(detail) + '</p></body></html>'
   return new Response(body, {
     status,
     headers: previewHeaders('text/html; charset=utf-8', request)
@@ -48,7 +61,8 @@ function livereloadSnippet(id) {
     '<script>(function(){if(!("BroadcastChannel" in window))return;' +
     'var ch=new BroadcastChannel("browser-ide-preview");' +
     'ch.onmessage=function(e){if(e.data&&e.data.type==="changed"&&e.data.id===' +
-    JSON.stringify(id) +
+    // idはURL由来。JSON文字列内でも </script> 等で抜けられないよう < を潰す
+    JSON.stringify(id).replace(/</g, '\\u003c') +
     '){location.reload();}};})();</' +
     'script>'
   )
