@@ -9,9 +9,8 @@
  * pages.dev移行: IDE本体のCloudflare Pagesプロジェクトは
  * `code-static`（https://code-static.pages.dev）に確定し、その
  * オリジンを下のallowedParentsに追加済み（2026-12-16）。
- * 併存期間中はstaticode.f5.siとlocalhostは残し、staticode.f5.siは
- * ゾーン廃止時に外す。https://aokpc.github.io は旧版（GitHub Pages
- * 凍結版）からも使えるよう残す。
+ * staticode.f5.siは前段Worker削除に伴い除去済み（2026-12-16）。
+ * https://aokpc.github.io は旧版（GitHub Pages）からも使えるよう残す。
  *
  * localhost:5173 / 127.0.0.1:5173 はローカル開発（vite dev）用に残す。
  * ポートまで含めた完全一致のため、同一ポートで動く別アプリが
@@ -20,7 +19,6 @@
  * デプロイではこの2行を外すこと。 */
 var PreviewHostConfig = {
   allowedParents: [
-    'https://staticode.f5.si',
     'https://aokpc.github.io',
     'https://code-static.pages.dev',
     'http://localhost:5173',

@@ -232,8 +232,8 @@ Pagesでは前段Workerを通らないため、リポジトリ直下の `_header
 確定後 `https://<ide-project>.pages.dev` を追加する
 （追加箇所はconfig.jsのコメントにも明記）。
 旧版（GitHub Pages凍結版）用の `https://aokpc.github.io` は
-追加済み。併存期間中は `https://staticode.f5.si` とlocalhostも
-残し、staticode.f5.siはゾーン廃止時に外す。
+追加済み。`https://staticode.f5.si` は前段Worker削除に伴い
+除去済み（2026-12-16）。localhostは開発用に残す。
 
 ### 4. CNAMEは併存中残置する
 
